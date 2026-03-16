@@ -2,6 +2,42 @@
 
 A CLI tool that converts natural language queries into structured search filters and executes order searches against the `/ff/app/so/list` API.
 
+## Design
+
+### Problem
+
+The order search UI has 15+ filter fields. Users must manually map business intent ("find unshipped GPU orders in SG") to the right combination of dropdowns and status codes. This is error-prone and slow, especially for cross-field queries.
+
+### Solution
+
+Use an LLM to translate a natural language query into a structured `OrderFilters` object, then execute the search. The AI handles the NL → filter mapping; the code handles everything else.
+
+### Key Design Decisions
+
+**Single-shot AI call, not a ReAct loop**
+The pipeline is fixed: NL → JSON filters → API call → display results. There is no branching or tool-choice logic, so a ReAct agent loop adds unnecessary complexity. One structured output call is sufficient.
+
+**OpenAI Structured Output (`response_format=OrderFilters`)**
+Using `client.beta.chat.completions.parse()` with a Pydantic model as `response_format` guarantees the LLM response is valid, typed JSON. No output parsing, no validation boilerplate, no retry logic needed.
+
+**`data/order_schema.py` as single source of truth**
+`OrderFilters` (Pydantic model) and the status code dictionaries live in one file. The system prompt calls `get_schema_description()` at runtime to inject the current field definitions — schema and prompt are always in sync.
+
+**`USE_MOCK_DATA` toggle**
+`tools/search_tools.py` routes to in-memory mock data or the real API based on one env var. This lets the demo run without any API credentials and makes the tool testable offline.
+
+**5-layer architecture**
+Mirrors the standard pattern used in this project family:
+
+```
+Entry     cli.py                      argparse, ANSI output, user interaction
+Agent     agent/core.py, prompts.py   LLM call, prompt engineering
+Tools     tools/search_tools.py       Orchestration, mock/real routing
+Services  services/order_api_client.py  HTTP client, pagination, auth headers
+Data      data/order_schema.py        Pydantic models, status enums
+          data/mock_data.py           Demo records
+```
+
 ## Architecture
 
 ```
